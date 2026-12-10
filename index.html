@@ -568,7 +568,7 @@ tr.clickrow{cursor:pointer}tr.clickrow:hover td{background:rgba(127,127,127,.08)
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
 <script>
 const KEY='payCycleBudget_v1';
-const APP_VERSION='v35'; // single source of truth — bump this one line on every delivery
+const APP_VERSION='v36'; // single source of truth — bump this one line on every delivery
 let _lastErrAlert=0;
 function _showErrorPopup(msg){
   const now=Date.now();
@@ -5739,6 +5739,59 @@ initAuthAndData();
 <script>
 let _lastRenderDay=today();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&today()!==_lastRenderDay){_lastRenderDay=today();_viewCycleId=null;try{renderAll()}catch(e){console.warn(e)}}});
+
+/* ==============================================================
+   v36
+   Bill edits now carry into upcoming paycycles.
+   - If a bill's due date changes, any open (unpaid, unmatched,
+     not waived) entry left in a cycle that no longer covers the
+     new due date is removed; the right cycle gets it instead.
+   - If a bill's amount changes, open entries in the current and
+     future cycles that still had the old amount take the new one
+     (entries you overrode by hand are left alone).
+   - Paid, matched, waived, manual and past-cycle entries are never touched.
+   ============================================================== */
+function v36Iso(d){d=d||new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function v36CurCycleDate(){const t=v36Iso();const past=state.cycles.map(c=>c.date).filter(d=>d<=t).sort();return past.length?past[past.length-1]:t}
+function v36DueInCycle(b,c){
+  if((b.due||'').toLowerCase().includes('every'))return true;
+  const due=parseInt(b.due,10);if(!Number.isFinite(due))return null;
+  const n=nextCycle(c.date),end=n?addDays(n.date,-1):addDays(c.date,13);
+  const cdt=new Date(c.date+'T12:00:00'),edt=new Date(end+'T12:00:00');
+  let cand=new Date(cdt.getFullYear(),cdt.getMonth(),due,12);
+  if(cand<cdt)cand=new Date(cdt.getFullYear(),cdt.getMonth()+1,due,12);
+  return cand<=edt;
+}
+function v36IsOpen(a,cur,cyc){
+  if(!a||a.paid||a.waived||a.manual||a.matchedTxnId)return false;
+  if(a.paymentStatus&&a.paymentStatus!=='unpaid')return false;
+  const c=cyc[a.cycleId];return !!c&&c.date>=cur;
+}
+function v36PruneMisplaced(){
+  const cur=v36CurCycleDate(),cyc=Object.fromEntries(state.cycles.map(c=>[c.id,c])),bills=Object.fromEntries(state.bills.map(b=>[b.id,b]));
+  const before=state.assignments.length;
+  state.assignments=state.assignments.filter(a=>{
+    const b=bills[a.billId];if(!b||!b.recurring||!v36IsOpen(a,cur,cyc))return true;
+    return v36DueInCycle(b,cyc[a.cycleId])!==false;
+  });
+  return before-state.assignments.length;
+}
+const _v36Ensure=ensureAssignments;
+ensureAssignments=function(){try{v36PruneMisplaced()}catch(e){console.warn('v36 prune',e)}return _v36Ensure.apply(this,arguments)};
+const _v36SaveBill=saveBill;
+saveBill=function(){
+  const id=$('billEditId').value,old=id&&state.bills.find(x=>x.id===id),oldAmt=old?Number(old.amount||0):null;
+  _v36SaveBill.apply(this,arguments);
+  if(!old)return;
+  const b=state.bills.find(x=>x.id===id);if(!b)return;
+  const newAmt=Number(b.amount||0);
+  if(newAmt!==oldAmt){
+    const cur=v36CurCycleDate(),cyc=Object.fromEntries(state.cycles.map(c=>[c.id,c]));
+    let n=0;for(const a of state.assignments){if(a.billId===id&&v36IsOpen(a,cur,cyc)&&Number(a.amount)===oldAmt){a.amount=newAmt;n++}}
+    if(n){save();renderAll()}
+  }
+};
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./service-worker.js').catch(()=>{});
