@@ -568,7 +568,7 @@ tr.clickrow{cursor:pointer}tr.clickrow:hover td{background:rgba(127,127,127,.08)
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
 <script>
 const KEY='payCycleBudget_v1';
-const APP_VERSION='v36'; // single source of truth — bump this one line on every delivery
+const APP_VERSION='v37'; // single source of truth — bump this one line on every delivery
 let _lastErrAlert=0;
 function _showErrorPopup(msg){
   const now=Date.now();
@@ -1634,7 +1634,7 @@ function detectSubs(all){
     const per=g.rows.length/Math.max(1,months);
     const cadence=g.apple&&g.apLast?({y:'Annual/irregular',w:'Multiple/mo'}[g.apLast.c]||'Monthly'):months>=3&&g.rows.length<=months*0.5?'Annual/irregular':(per>1.6?'Multiple/mo':'Monthly');
     const lastD=g.rows.at(-1).date;
-    const ov=state.subOverrides.find(o=>o.key===g.key)||{};
+    const ov=state.subOverrides.find(o=>o.key===g.key)||subOvInherit(g.key)||{};
     const recentAmt=Math.abs(g.rows.at(-1).amount);
     const priorAmts=amts.slice(0,-1);
     const priorMed=priorAmts.length?median(priorAmts):recentAmt;
@@ -1683,7 +1683,11 @@ const SUB_TYPE_RULES=[
 const SUB_CAT_TYPE={'TV Subscription':'Streaming','Music Subscription':'Music & Audio','Software':'AI & Software','Pc subscription':'AI & Software','Health and Fitness Tracker':'Fitness & Health'};
 const SUB_APR_HIGH=20;
 function subOv(key){let o=state.subOverrides.find(x=>x.key===key);if(!o){o={key,ignored:false};state.subOverrides.push(o)}return o}
-function subOvPeek(key){return state.subOverrides.find(x=>x.key===key)||{}}
+// v37: a Hide/Cancel on a vendor (not a "moved to" retirement) also covers that vendor on other accounts
+function subOvInherit(key){key=String(key||'');const i=key.indexOf('|');if(i<1||key.startsWith('apple:'))return null;const v=key.slice(0,i+1);
+  const sib=(state.subOverrides||[]).find(o=>o.key!==key&&String(o.key).startsWith(v)&&o.ignored&&!/moved to/i.test(o.note||''));
+  return sib?{...sib,key,inherited:true}:null}
+function subOvPeek(key){return state.subOverrides.find(x=>x.key===key)||subOvInherit(key)||{}}
 function subAutoType(s){
   const n=norm(s.vendor);
   for(const [t,hs] of SUB_TYPE_RULES)if(hs.some(x=>new RegExp('(^|[^a-z])'+x.replace(/[+.]/g,'\\$&')+'([^a-z]|$)').test(n)))return t;
